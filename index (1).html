@@ -231,27 +231,23 @@ footer{padding:24px 5vw;color:var(--muted);font-size:.85rem;border-top:1px solid
 
 <script>
 /* ===== EDIT THIS PART =====
-   NAME / HERO : your name and the big top photo (images/hero.jpg).
+   NAME : your name.
 
-   ALBUMS : one line per category:  folder name : number of photos.
-     Photos live in  images/<folder>/  and are named 1.jpg, 2.jpg, 3.jpg ... up to that number.
-     Example:  landscape: 120   means  images/landscape/1.jpg ... images/landscape/120.jpg
-     When you add more photos later, just raise the number (e.g. 120 -> 150).
-     There is no limit. 500 or 1000 photos per album is fine.
+   TWO WAYS TO ADD PHOTOS (use one):
 
-   (jpg, jpeg, png, webp all work. Keep the numbers continuous, with no gaps.)
-   USE_THUMBS : leave false. See the notes I sent you if you want faster loading with small copies. */
+   A) CLOUDINARY (recommended: upload from your phone, no code change ever)
+      Paste your Cloudinary "cloud name" in CLOUD_NAME below.
+      Every album = one Cloudinary TAG. Upload photos, give them the tag "landscape" etc.,
+      and they appear on the site by themselves. A tag called "hero" is used for the big top photo.
+
+   B) FOLDERS (no account needed): leave CLOUD_NAME empty ("").
+      Put photos in images/<album>/ named 1.jpg, 2.jpg, 3.jpg ... and write the count in LOCAL_ALBUMS. */
 const NAME = "Irfan Ali";
-const HERO = "images/hero.jpg";
-const ALBUMS = {
-  portrait: 12,
-  landscape: 120,
-  street: 20
-};
-const TITLES = {            /* optional: give one photo its own title, e.g. "landscape/5": "Sunset at Clifton" */
-};
+const CLOUD_NAME = "slgzjjmd";                                   /* e.g. "dxyz12abc" */
+const CLOUD_ALBUMS = ["portrait", "landscape", "street"]; /* the tags (album names) you use in Cloudinary */
+const LOCAL_ALBUMS = { portrait: 12, landscape: 120, street: 20 };
+const HERO = "images/hero.jpg";                          /* used when CLOUD_NAME is empty */
 const FOLDER = "images/";
-const USE_THUMBS = false;
 const PAGE = 30;            /* how many photos load at a time while scrolling */
 /* ===== END OF EDIT AREA ===== */
 
@@ -263,9 +259,8 @@ let PHOTOS = [], visible = [], current = 0, io;
 
 /* hero title letters */
 $("title").innerHTML = [...NAME].map((c,i) => c === " " ? " " : `<span style="--i:${i}" aria-hidden="true">${c}</span>`).join("");
-const hi = new Image();
-hi.onload = () => { $("shot").style.backgroundImage = "url(" + HERO + ")"; };
-hi.src = HERO;
+const setHero = u => { const h = new Image(); h.onload = () => { $("shot").style.backgroundImage = "url(" + u + ")"; }; h.src = u; };
+if(!CLOUD_NAME) setHero(HERO);
 
 /* preloader: counts up, then lifts and starts the hero sequence */
 function start(){
@@ -296,30 +291,60 @@ document.querySelectorAll(".rv").forEach(watch);
 /* gallery: albums -> photos */
 const EXTS = ["jpg","jpeg","png","webp","JPG","JPEG","PNG"];
 const nice = f => f.charAt(0).toUpperCase() + f.slice(1);
-const names = Object.keys(ALBUMS);
 const plural = n => n + (n === 1 ? " photo" : " photos");
+let DATA = {}, names = [];
+
+/* DATA[album] = [{title, thumb:[urls to try], full:[urls to try]}] */
+const cl = (t, v, id) => `https://res.cloudinary.com/${CLOUD_NAME}/image/upload/${t}/v${v}/${id}`;
+async function loadCloud(){
+  const get = async tag => {
+    try{
+      const r = await fetch(`https://res.cloudinary.com/${CLOUD_NAME}/image/list/${encodeURIComponent(tag)}.json`);
+      if(!r.ok) return [];
+      return (await r.json()).resources || [];
+    }catch(e){ return []; }
+  };
+  const hero = await get("hero");
+  if(hero[0]) setHero(cl("f_auto,q_auto,w_2400,c_limit", hero[0].version, hero[0].public_id));
+  for(const tag of CLOUD_ALBUMS){
+    const list = (await get(tag)).sort((x, y) => (y.created_at || "").localeCompare(x.created_at || ""));
+    DATA[tag] = list.map((r, i) => ({
+      title: nice(tag) + " " + (i + 1),
+      thumb: [cl("f_auto,q_auto,c_fill,g_auto,w_900,h_600", r.version, r.public_id)],
+      full:  [cl("f_auto,q_auto:best,w_2600,c_limit", r.version, r.public_id)]
+    }));
+  }
+}
+function loadLocal(){
+  for(const f in LOCAL_ALBUMS){
+    DATA[f] = Array.from({length: LOCAL_ALBUMS[f]}, (_, i) => {
+      const urls = EXTS.map(e => FOLDER + f + "/" + (i + 1) + "." + e);
+      return {title: nice(f) + " " + (i + 1), thumb: urls, full: urls};
+    });
+  }
+}
+async function loadData(){
+  if(CLOUD_NAME) await loadCloud(); else loadLocal();
+  names = Object.keys(DATA).filter(k => DATA[k].length);
+  if(CLOUD_NAME && !names.length){   /* nothing came back: show a clear hint */
+    $("filters").textContent = "No photos found yet. Check the album tags and the Cloudinary settings.";
+  }
+}
 
 function placeholder(label, i){
   const d = document.createElement("div");
-  d.className = "ph"; d.style.background = TINTS[i % TINTS.length]; d.textContent = label;
+  d.className = "ph"; d.style.background = TINTS[(i || 0) % TINTS.length]; d.textContent = label;
   return d;
 }
-/* builds an <img> for album/number; if .jpg is missing it quietly tries the other extensions */
-function media(folder, n, alt, thumb, lazy){
-  const img = new Image();
-  let k = 0;
-  const src = () => FOLDER + folder + (thumb && USE_THUMBS ? "/thumbs/" : "/") + n + "." + EXTS[k];
+/* <img> that tries each url in turn, then falls back to a coloured placeholder */
+function mkImg(urls, alt, lazy){
+  const img = new Image(); let k = 0;
   img.alt = alt;
   if(lazy){ img.loading = "lazy"; img.decoding = "async"; }
-  img.onerror = () => {
-    if(++k < EXTS.length) img.src = src();
-    else if(thumb && USE_THUMBS){ USE_THUMBS_FALLBACK(img, folder, n); }
-    else img.replaceWith(placeholder(alt, n));
-  };
-  img.src = src();
+  img.onerror = () => { if(++k < urls.length) img.src = urls[k]; else img.replaceWith(placeholder(alt, alt.length)); };
+  img.src = urls[0];
   return img;
 }
-function USE_THUMBS_FALLBACK(img, folder, n){ img.onerror = () => img.replaceWith(placeholder(img.alt, n)); img.src = FOLDER + folder + "/" + n + ".jpg"; }
 
 let album = null, shown = 0, moreIO = null;
 
@@ -327,18 +352,17 @@ function showAlbums(){
   album = null; visible = [];
   if(moreIO) moreIO.disconnect();
   $("workTitle").textContent = "Selected work";
-  $("filters").textContent = "Choose an album";
+  if(names.length) $("filters").textContent = "Choose an album";
   grid.className = "grid"; grid.innerHTML = "";
   names.forEach((f, idx) => {
-    const total = ALBUMS[f];
     const b = document.createElement("button");
     b.className = "item album";
     b.setAttribute("aria-label", "Open album " + nice(f));
-    b.appendChild(media(f, 1, nice(f), true, true));
+    b.appendChild(mkImg(DATA[f][0].thumb, nice(f), true));
     const c = document.createElement("span");
     c.className = "cap"; c.innerHTML = "<b></b><i></i>";
     c.querySelector("b").textContent = nice(f);
-    c.querySelector("i").textContent = plural(total);
+    c.querySelector("i").textContent = plural(DATA[f].length);
     b.appendChild(c);
     b.onclick = () => { location.hash = "a-" + f; };
     grid.appendChild(b);
@@ -350,15 +374,14 @@ function showAlbums(){
 function showAlbum(f){
   album = f; shown = 0;
   if(moreIO) moreIO.disconnect();
-  const total = ALBUMS[f];
-  visible = Array.from({length: total}, (_, i) => ({n: i + 1, title: TITLES[f + "/" + (i + 1)] || nice(f) + " " + (i + 1), cat: nice(f)}));
+  visible = DATA[f];
   $("workTitle").textContent = nice(f);
   const bar = $("filters");
   bar.innerHTML = "";
   const back = document.createElement("button");
   back.className = "back"; back.textContent = "← All albums";
   back.onclick = () => { location.hash = "work"; };
-  const cnt = document.createElement("span"); cnt.textContent = plural(total);
+  const cnt = document.createElement("span"); cnt.textContent = plural(visible.length);
   bar.append(back, cnt);
   grid.className = "grid photos"; grid.innerHTML = "";
   addMore();
@@ -372,10 +395,10 @@ function addMore(){
     const b = document.createElement("button");
     b.className = "item";
     b.setAttribute("aria-label", "Open " + p.title);
-    b.appendChild(media(album, p.n, p.title, true, true));
+    b.appendChild(mkImg(p.thumb, p.title, true));
     const c = document.createElement("span");
     c.className = "cap"; c.innerHTML = "<b></b><i></i>";
-    c.querySelector("b").textContent = p.title; c.querySelector("i").textContent = p.cat;
+    c.querySelector("b").textContent = p.title; c.querySelector("i").textContent = nice(album);
     b.appendChild(c);
     b.onclick = () => openLb(idx, 0);
     b.addEventListener("mousemove", e => {
@@ -398,7 +421,7 @@ function addMore(){
 
 function route(first){
   const h = location.hash.slice(1);
-  if(h.startsWith("a-") && ALBUMS[h.slice(2)] !== undefined){
+  if(h.startsWith("a-") && DATA[h.slice(2)] && DATA[h.slice(2)].length){
     showAlbum(h.slice(2));
     $("work").scrollIntoView({behavior: first ? "auto" : "smooth"});
   } else if(album !== null || first){
@@ -413,11 +436,11 @@ function openLb(idx, dir){
   current = idx;
   const p = visible[idx];
   lbmedia.innerHTML = "";
-  const m = media(album, p.n, p.title, false, false);
+  const m = mkImg(p.full, p.title, false);
   if(dir) m.classList.add(dir > 0 ? "from-r" : "from-l");
   lbmedia.appendChild(m);
   $("lbcap").textContent = p.title;
-  const nx = visible[(idx + 1) % visible.length]; if(nx) media(album, nx.n, "", false, false);   /* preload next */
+  const nx = visible[(idx + 1) % visible.length]; if(nx) mkImg(nx.full, "", false);   /* preload next */
   $("lbcount").textContent = (idx + 1) + " / " + visible.length;
   lb.classList.add("open");
   requestAnimationFrame(() => lb.classList.add("show"));
@@ -464,7 +487,7 @@ mail.addEventListener("mousemove", e => {
 mail.addEventListener("mouseleave", () => { mail.style.transform = ""; });
 
 $("yr").textContent = new Date().getFullYear();
-route(true);
+loadData().then(() => route(true));
 </script>
 </body>
 </html>
